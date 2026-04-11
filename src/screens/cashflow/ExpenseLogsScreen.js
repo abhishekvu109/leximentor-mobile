@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   RefreshControl, Alert, ActivityIndicator,
@@ -16,6 +16,8 @@ import { BottomSheet } from '../../components/common/BottomSheet';
 import { SelectSheet } from '../../components/common/SelectSheet';
 import { colors } from '../../theme/colors';
 import { formatCurrency, formatDate, today, getCurrentMonthDates } from '../../utils/formatters';
+
+const PAGE_SIZE = 10;
 
 const EXPENSE_TYPE_OPTIONS = [
   { label: 'One Time', value: 'ONE_TIME' },
@@ -46,7 +48,14 @@ const paymentIcon = (mode) => {
 export const ExpenseLogsScreen = ({ navigation }) => {
   const { user } = useAuth();
   const toast = useToast();
-  const [expenses, setExpenses] = useState([]);
+
+  // All expenses fetched from server (source of truth)
+  const [allExpenses, setAllExpenses] = useState([]);
+  // Paginated slice shown in the list
+  const [displayedExpenses, setDisplayedExpenses] = useState([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+
   const [households, setHouseholds] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -73,6 +82,15 @@ export const ExpenseLogsScreen = ({ navigation }) => {
   });
   const [totalSpent, setTotalSpent] = useState(0);
 
+  // Derived pagination info
+  const totalCount = allExpenses.length;
+  const hasMore = displayedExpenses.length < totalCount;
+
+  // Slice allExpenses to fill pages up to currentPage
+  const applyPage = useCallback((all, page) => {
+    setDisplayedExpenses(all.slice(0, page * PAGE_SIZE));
+  }, []);
+
   const loadData = useCallback(async () => {
     try {
       const [hhRes, catRes] = await Promise.all([
@@ -97,8 +115,11 @@ export const ExpenseLogsScreen = ({ navigation }) => {
       };
       const res = await postData(`${API_EXPENSES}/search`, payload);
       const list = res?.data || [];
-      setExpenses(list);
+      setAllExpenses(list);
       setTotalSpent(list.reduce((s, e) => s + (e.amount || 0), 0));
+      // Reset to page 1
+      setCurrentPage(1);
+      setDisplayedExpenses(list.slice(0, PAGE_SIZE));
     } catch (err) { console.warn(err.message); }
   }, [filter]);
 
@@ -115,6 +136,16 @@ export const ExpenseLogsScreen = ({ navigation }) => {
   };
 
   useEffect(() => { fetchAll(); }, []);
+
+  // Load next page
+  const loadNextPage = useCallback(() => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    const nextPage = currentPage + 1;
+    setCurrentPage(nextPage);
+    applyPage(allExpenses, nextPage);
+    setLoadingMore(false);
+  }, [loadingMore, hasMore, currentPage, allExpenses, applyPage]);
 
   const openAdd = () => {
     setEditingExpense(null);
@@ -193,7 +224,6 @@ export const ExpenseLogsScreen = ({ navigation }) => {
   };
 
   const categoryName = (refId) => categories.find(c => c.value === String(refId))?.label || '';
-  const hhName = (refId) => households.find(h => h.value === String(refId))?.label || '';
 
   const renderItem = ({ item: exp }) => (
     <View style={styles.expCard}>
@@ -241,13 +271,52 @@ export const ExpenseLogsScreen = ({ navigation }) => {
     </View>
   );
 
+  const renderFooter = () => {
+    if (!hasMore && totalCount > 0) {
+      return (
+        <View style={styles.footerEnd}>
+          <Text style={styles.footerEndText}>
+            Showing all {totalCount} expense{totalCount !== 1 ? 's' : ''}
+          </Text>
+        </View>
+      );
+    }
+    if (!hasMore) return null;
+    return (
+      <View style={styles.footerLoader}>
+        {loadingMore ? (
+          <ActivityIndicator color={colors.primary} size="small" />
+        ) : (
+          <TouchableOpacity style={styles.loadMoreBtn} onPress={loadNextPage}>
+            <Ionicons name="chevron-down-circle-outline" size={18} color={colors.primary} />
+            <Text style={styles.loadMoreText}>
+              Load more · {totalCount - displayedExpenses.length} remaining
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  };
+
+  const renderSummaryChip = () => {
+    if (totalCount === 0) return null;
+    return (
+      <Text style={styles.pageChip}>
+        {displayedExpenses.length} / {totalCount}
+      </Text>
+    );
+  };
+
   return (
     <View style={styles.container}>
       {/* Summary bar */}
       <View style={styles.summaryBar}>
         <View>
           <Text style={styles.summaryLabel}>Total Spent</Text>
-          <Text style={styles.summaryValue}>{formatCurrency(totalSpent)}</Text>
+          <View style={styles.summaryValueRow}>
+            <Text style={styles.summaryValue}>{formatCurrency(totalSpent)}</Text>
+            {renderSummaryChip()}
+          </View>
         </View>
         <View style={styles.summaryRight}>
           <TouchableOpacity style={styles.filterBtn} onPress={() => setShowFilter(true)}>
@@ -264,12 +333,15 @@ export const ExpenseLogsScreen = ({ navigation }) => {
         <View style={styles.center}><ActivityIndicator color={colors.primary} size="large" /></View>
       ) : (
         <FlatList
-          data={expenses}
+          data={displayedExpenses}
           keyExtractor={item => String(item.refId)}
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
           showsVerticalScrollIndicator={false}
+          onEndReached={loadNextPage}
+          onEndReachedThreshold={0.3}
+          ListFooterComponent={renderFooter}
           ListEmptyComponent={
             <EmptyState icon="receipt-outline" title="No expenses found" message="Log an expense or adjust filters" />
           }
@@ -372,7 +444,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: colors.gray100,
   },
   summaryLabel: { fontSize: 12, color: colors.textSecondary },
+  summaryValueRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   summaryValue: { fontSize: 22, fontWeight: '800', color: colors.danger, marginTop: 2 },
+  pageChip: {
+    fontSize: 11, color: colors.primary, fontWeight: '600',
+    backgroundColor: colors.primaryLight, borderRadius: 8,
+    paddingHorizontal: 8, paddingVertical: 3, marginTop: 2,
+  },
   summaryRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   filterBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
@@ -419,4 +497,26 @@ const styles = StyleSheet.create({
   },
   catChipText: { fontSize: 12, color: colors.primary, fontWeight: '600' },
   actionRow: { flexDirection: 'row', gap: 16, alignItems: 'center' },
+
+  // Pagination footer
+  footerLoader: {
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  loadMoreBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: colors.white, borderRadius: 12,
+    paddingHorizontal: 20, paddingVertical: 10,
+    borderWidth: 1, borderColor: colors.primary,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
+  },
+  loadMoreText: { fontSize: 13, color: colors.primary, fontWeight: '600' },
+  footerEnd: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  footerEndText: {
+    fontSize: 12, color: colors.textSecondary, fontWeight: '500',
+  },
 });

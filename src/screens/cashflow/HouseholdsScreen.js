@@ -6,8 +6,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { postData } from '../../services/dataService';
-import { API_HOUSEHOLDS } from '../../constants/api';
+import { fetchData, postData } from '../../services/dataService';
+import { API_HOUSEHOLDS, API_HOUSEHOLD_OVERVIEW } from '../../constants/api';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
@@ -87,10 +87,22 @@ export const HouseholdsScreen = ({ navigation }) => {
 
   const loadHouseholds = useCallback(async () => {
     try {
-      const res = await postData(`${API_HOUSEHOLDS}/search`, {
-        user: user?.username,
-      });
-      setHouseholds(res?.data || []);
+      const res = await postData(`${API_HOUSEHOLDS}/search`, { user: user?.username });
+      const list = res?.data || [];
+
+      // Fetch available balance for each household in parallel
+      const withBalances = await Promise.all(
+        list.map(async (hh) => {
+          try {
+            const ov = await fetchData(`${API_HOUSEHOLD_OVERVIEW}?username=${user?.username}&householdRefId=${hh.refId}`);
+            const overview = ov?.data ?? ov;
+            return { ...hh, availableBalance: overview?.availableBalance ?? 0 };
+          } catch {
+            return { ...hh, availableBalance: 0 };
+          }
+        })
+      );
+      setHouseholds(withBalances);
     } catch (err) {
       console.warn('Load households error:', err.message);
     }

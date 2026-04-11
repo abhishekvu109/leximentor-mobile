@@ -27,27 +27,49 @@ export const clearTokens = async () => {
 
 // ---------- Core fetch with auth ----------
 let onSessionExpired = null;
-export const setSessionExpiredHandler = (handler) => { onSessionExpired = handler; };
+let sessionExpiredFired = false;   // guard against duplicate calls from parallel requests
+let refreshPromise = null;         // deduplicate concurrent refresh attempts
+
+export const setSessionExpiredHandler = (handler) => {
+  onSessionExpired = handler;
+  sessionExpiredFired = false;     // reset on new handler registration (login)
+};
 
 const refreshAuthToken = async () => {
-  const refreshToken = await getRefreshToken();
-  if (!refreshToken) return null;
-  try {
-    const res = await fetch(API_REFRESH_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.token) {
-      await setTokens(data.token, data.refreshToken || refreshToken);
-      return data.token;
+  // If a refresh is already in flight, reuse its promise
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const refreshToken = await getRefreshToken();
+    if (!refreshToken) return null;
+    try {
+      const res = await fetch(API_REFRESH_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const newToken = data?.token ?? data?.data?.token;
+      if (newToken) {
+        await setTokens(newToken, data.refreshToken || refreshToken);
+        return newToken;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
     }
-    return null;
-  } catch {
-    return null;
-  }
+  })();
+
+  return refreshPromise;
+};
+
+const triggerSessionExpired = () => {
+  if (sessionExpiredFired) return;   // only fire once even if many requests fail together
+  sessionExpiredFired = true;
+  if (onSessionExpired) onSessionExpired();
 };
 
 const fetchWithAuth = async (url, options = {}) => {
@@ -67,8 +89,13 @@ const fetchWithAuth = async (url, options = {}) => {
         ...options,
         headers: { ...headers, Authorization: `Bearer ${newToken}` },
       });
+      // If still 401 after a fresh token, session is genuinely dead
+      if (res.status === 401) {
+        triggerSessionExpired();
+        throw new Error('Session expired');
+      }
     } else {
-      if (onSessionExpired) onSessionExpired();
+      triggerSessionExpired();
       throw new Error('Session expired');
     }
   }

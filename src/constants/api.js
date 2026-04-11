@@ -19,4 +19,5 @@ export const API_DEPOSITS = `${API_CASHFLOW_BASE_URL}/households/deposits/deposi
 export const API_BUDGETS = `${API_CASHFLOW_BASE_URL}/households/budgets/budget`;
 export const API_CATEGORIES = `${API_CASHFLOW_BASE_URL}/categories/category`;
 export const API_DASHBOARD = `${API_CASHFLOW_BASE_URL}/dashboard`;
+export const API_HOUSEHOLD_OVERVIEW = `${API_CASHFLOW_BASE_URL}/dashboard/household`;
 export const API_ANALYTICS = `${API_CASHFLOW_BASE_URL}/households/analytics`;

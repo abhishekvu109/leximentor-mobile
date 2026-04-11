@@ -9,7 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { fetchData, postData, putData, deleteData } from '../../services/dataService';
 import {
   API_HOUSEHOLDS, API_HOUSEHOLD_MEMBERS, API_EXPENSES,
-  API_BUDGETS, API_CATEGORIES,
+  API_BUDGETS, API_CATEGORIES, API_HOUSEHOLD_OVERVIEW,
 } from '../../constants/api';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
@@ -49,9 +49,8 @@ const MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => ({
   value: i + 1,
 }));
 
-const now = new Date();
 const YEAR_OPTIONS = [-2, -1, 0, 1].map(offset => {
-  const y = now.getFullYear() + offset;
+  const y = new Date().getFullYear() + offset;
   return { label: String(y), value: y };
 });
 
@@ -59,10 +58,15 @@ const EMPTY_EXPENSE_FORM = {
   description: '', amount: '', expenseDate: today(),
   categoryRefId: '', type: 'ONE_TIME', paymentMode: 'UPI',
 };
-const EMPTY_BUDGET_FORM = {
+
+// Compute lazily so it always reflects the real current date when the screen mounts
+const currentMonth = () => new Date().getMonth() + 1;
+const currentYear = () => new Date().getFullYear();
+
+const EMPTY_BUDGET_FORM = () => ({
   amount: '', period: 'MONTHLY', categoryRefId: '',
-  year: now.getFullYear(), month: now.getMonth() + 1,
-};
+  year: currentYear(), month: currentMonth(),
+});
 
 // ─── Component ───────────────────────────────────────────────────────────────
 export const HouseholdDetailScreen = ({ route }) => {
@@ -71,6 +75,7 @@ export const HouseholdDetailScreen = ({ route }) => {
   const { household: initialHH } = route.params;
 
   const [hh, setHH] = useState(initialHH);
+  const [availableBalance, setAvailableBalance] = useState(0);
   const [expenses, setExpenses] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -87,18 +92,18 @@ export const HouseholdDetailScreen = ({ route }) => {
   const [activeExpFilter, setActiveExpFilter] = useState({ from, to, categoryRefId: '', type: '', paymentMode: '' });
 
   // ── Budget state ──
-  const [budgetForm, setBudgetForm] = useState(EMPTY_BUDGET_FORM);
+  const [budgetForm, setBudgetForm] = useState(EMPTY_BUDGET_FORM()); // call fn to get current date
   const [editingBudget, setEditingBudget] = useState(null); // budget object being edited
   const [showBudgetSheet, setShowBudgetSheet] = useState(false);
   const [showBudgetFilter, setShowBudgetFilter] = useState(false);
   const [budgetFilter, setBudgetFilter] = useState({
-    month: now.getMonth() + 1,
-    year: now.getFullYear(),
+    month: currentMonth(),
+    year: currentYear(),
     period: 'MONTHLY',
   });
   const [activeBudgetFilter, setActiveBudgetFilter] = useState({
-    month: now.getMonth() + 1,
-    year: now.getFullYear(),
+    month: currentMonth(),
+    year: currentYear(),
     period: 'MONTHLY',
   });
 
@@ -127,16 +132,17 @@ export const HouseholdDetailScreen = ({ route }) => {
 
   const loadData = useCallback(async () => {
     try {
-      const [hhRes, catRes] = await Promise.all([
-        fetchData(`${API_HOUSEHOLDS}/${initialHH.refId}`),
+      const [hhRes, catRes, overviewRes] = await Promise.all([
+        postData(`${API_HOUSEHOLDS}/search`, { refId: String(initialHH.refId) }),
         postData(`${API_CATEGORIES}/search`, {}),
+        fetchData(`${API_HOUSEHOLD_OVERVIEW}?username=${user?.username}&householdRefId=${initialHH.refId}`),
       ]);
-      // GET single household returns the object directly (not wrapped in data array)
-      const hhData = hhRes?.data ?? hhRes;
-      if (hhData) setHH(hhData);
+      if (hhRes?.data?.[0]) setHH(hhRes.data[0]);
       setCategories((catRes?.data || []).map(c => ({ label: c.name, value: String(c.refId) })));
+      const overview = overviewRes?.data ?? overviewRes;
+      if (overview?.availableBalance !== undefined) setAvailableBalance(overview.availableBalance);
     } catch (err) { console.warn('HH detail load:', err.message); }
-  }, [initialHH.refId]);
+  }, [initialHH.refId, user?.username]);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -254,7 +260,7 @@ export const HouseholdDetailScreen = ({ route }) => {
   // ─── Budget CRUD ──────────────────────────────────────────────────────────
   const openAddBudget = () => {
     setEditingBudget(null);
-    setBudgetForm(EMPTY_BUDGET_FORM);
+    setBudgetForm(EMPTY_BUDGET_FORM());
     setShowBudgetSheet(true);
   };
 
@@ -264,8 +270,8 @@ export const HouseholdDetailScreen = ({ route }) => {
       amount: String(b.amount),
       period: b.period || 'MONTHLY',
       categoryRefId: String(b.categoryRefId || ''),
-      year: Number(b.year) || now.getFullYear(),
-      month: Number(b.month) || now.getMonth() + 1,
+      year: Number(b.year) || currentYear(),
+      month: Number(b.month) || currentMonth(),
     });
     setShowBudgetSheet(true);
   };
@@ -447,7 +453,7 @@ export const HouseholdDetailScreen = ({ route }) => {
           <Text style={styles.heroSub}>{hh.currency} · {hh.members?.length || 0} Members</Text>
           <View style={styles.heroBalance}>
             <Text style={styles.heroBalLabel}>Available Balance</Text>
-            <Text style={styles.heroBalValue}>{formatCurrency(hh.availableBalance, hh.currency)}</Text>
+            <Text style={styles.heroBalValue}>{formatCurrency(availableBalance, hh.currency)}</Text>
           </View>
         </View>
 

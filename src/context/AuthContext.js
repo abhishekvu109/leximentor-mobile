@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import {
   getAuthToken,
   getUsername,
@@ -12,14 +12,19 @@ import { API_LOGIN_URL, API_LOGOUT_URL } from '../constants/api';
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);      // { username, roles }
+  const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [sessionExpired, setSessionExpired] = useState(false);
+  // Keep a ref to the latest setUser so the handler closure always has it
+  const setUserRef = useRef(setUser);
+  useEffect(() => { setUserRef.current = setUser; }, [setUser]);
 
   useEffect(() => {
-    // Register session-expired handler
-    setSessionExpiredHandler(() => setSessionExpired(true));
-    // Restore session
+    // When both access token and refresh token are expired/invalid,
+    // immediately wipe local session and return to login screen.
+    setSessionExpiredHandler(async () => {
+      await clearTokens();
+      setUserRef.current(null);
+    });
     restoreSession();
   }, []);
 
@@ -31,7 +36,7 @@ export const AuthProvider = ({ children }) => {
         setUser({ username, authenticated: true });
       }
     } catch {
-      // ignore
+      // ignore — will stay on login screen
     } finally {
       setLoading(false);
     }
@@ -61,19 +66,22 @@ export const AuthProvider = ({ children }) => {
       throw new Error(data?.message || data?.error || text || `Login failed (${res.status})`);
     }
 
-    // Handle both flat { token } and wrapped { data: { token } } response shapes
     const payload = data?.data ?? data;
     const token = payload?.token ?? payload?.accessToken ?? payload?.jwtToken;
     const refreshToken = payload?.refreshToken ?? payload?.refresh_token ?? null;
 
     if (!token) {
-      // Show the full response so we can see the real field names
       throw new Error(`Login succeeded but no token found.\nResponse: ${JSON.stringify(data).slice(0, 300)}`);
     }
 
     await setTokens(token, refreshToken ?? token);
     await setUsername(username);
     setUser({ username, authenticated: true });
+    // Re-register handler so sessionExpiredFired guard resets for this new session
+    setSessionExpiredHandler(async () => {
+      await clearTokens();
+      setUserRef.current(null);
+    });
   };
 
   const logout = async () => {
@@ -82,16 +90,10 @@ export const AuthProvider = ({ children }) => {
     } catch { /* ignore */ }
     await clearTokens();
     setUser(null);
-    setSessionExpired(false);
-  };
-
-  const dismissSessionExpired = () => {
-    setSessionExpired(false);
-    logout();
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, sessionExpired, login, logout, dismissSessionExpired }}>
+    <AuthContext.Provider value={{ user, loading, login, logout }}>
       {children}
     </AuthContext.Provider>
   );
