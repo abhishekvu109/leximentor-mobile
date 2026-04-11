@@ -1,0 +1,77 @@
+# ─── Dependencies ────────────────────────────────────────────────────────────
+node_modules/
+.pnp
+.pnp.js
+
+# ─── Expo ─────────────────────────────────────────────────────────────────────
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# ─── Native build output (android/ folder is tracked for native builds) ──────
+# android-specific ignores live in android/.gitignore
+# ios-specific ignores live in ios/.gitignore (if ios ever added)
+/ios/
+
+# ─── Build artifacts ──────────────────────────────────────────────────────────
+*.apk
+*.aab
+*.ipa
+*.app
+
+# ─── Metro bundler ────────────────────────────────────────────────────────────
+.metro-health-check*
+.metro-cache/
+
+# ─── Environment / secrets ────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+.env.staging
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.mobileprovision
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+logs/
+
+# ─── OS files ─────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── IDE / editor ─────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ─── TypeScript ───────────────────────────────────────────────────────────────
+*.tsbuildinfo
+
+# ─── Testing / coverage ───────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+
+# ─── React Native runtime crash markers ──────────────────────────────────────
+# Empty files dropped at project root by Hermes on threading/mounting errors
+com.facebook.react.*
+
+# ─── Misc ─────────────────────────────────────────────────────────────────────
+*.orig.*
+.cache/
+tmp/
+temp/
