@@ -21,3 +21,21 @@ export const API_CATEGORIES = `${API_CASHFLOW_BASE_URL}/categories/category`;
 export const API_DASHBOARD = `${API_CASHFLOW_BASE_URL}/dashboard`;
 export const API_HOUSEHOLD_OVERVIEW = `${API_CASHFLOW_BASE_URL}/dashboard/household`;
 export const API_ANALYTICS = `${API_CASHFLOW_BASE_URL}/households/analytics`;
+
+// ─── Local LLM (Ollama) ──────────────────────────────────────────────────────
+export const OLLAMA_BASE = 'http://192.168.1.90:11434';
+
+// ─── FitMate ────────────────────────────────────────────────────────────────
+const FITMATE_BASE = 'http://192.168.1.90:31372/api/fitmate';
+
+export const API_FM_ROUTINES = `${FITMATE_BASE}/routines/routine`;
+export const API_FM_ROUTINES_GENERATE = `${FITMATE_BASE}/routines/routine/generate`;
+export const API_FM_EXERCISES = `${FITMATE_BASE}/exercises/exercise`;
+export const API_FM_EXERCISES_LIST = `${FITMATE_BASE}/exercises`;
+export const API_FM_TRAININGS = `${FITMATE_BASE}/trainings`;
+export const API_FM_BODY_PARTS = `${FITMATE_BASE}/bodyparts`;
+export const API_FM_MUSCLES = `${FITMATE_BASE}/muscles`;
+export const API_FM_DRILLS = `${FITMATE_BASE}/drills/drill`;
+export const API_FM_NUTRITION = `${FITMATE_BASE}/nutrition`;
+export const API_FM_ANALYTICS = `${FITMATE_BASE}/analytics`;
+export const API_FM_EXERCISE_RESOURCE = `${FITMATE_BASE}/exercises/exercise/resources/resource`;

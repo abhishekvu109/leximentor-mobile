@@ -11,6 +11,17 @@ import { API_LOGIN_URL, API_LOGOUT_URL } from '../constants/api';
 
 const AuthContext = createContext(null);
 
+const parseJwt = (token) => {
+  try {
+    const base64Url = token.split('.')[1];
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const json = decodeURIComponent(
+      atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('')
+    );
+    return JSON.parse(json);
+  } catch { return null; }
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -33,7 +44,13 @@ export const AuthProvider = ({ children }) => {
       const token = await getAuthToken();
       const username = await getUsername();
       if (token && username) {
-        setUser({ username, authenticated: true });
+        const decoded = parseJwt(token);
+        setUser({
+          username,
+          authenticated: true,
+          roles: decoded?.roles || [],
+          profile: decoded?.profile || 'MEMBER',
+        });
       }
     } catch {
       // ignore — will stay on login screen
@@ -74,9 +91,15 @@ export const AuthProvider = ({ children }) => {
       throw new Error(`Login succeeded but no token found.\nResponse: ${JSON.stringify(data).slice(0, 300)}`);
     }
 
+    const decoded = parseJwt(token);
     await setTokens(token, refreshToken ?? token);
     await setUsername(username);
-    setUser({ username, authenticated: true });
+    setUser({
+      username,
+      authenticated: true,
+      roles: decoded?.roles || [],
+      profile: decoded?.profile || 'MEMBER',
+    });
     // Re-register handler so sessionExpiredFired guard resets for this new session
     setSessionExpiredHandler(async () => {
       await clearTokens();
@@ -92,8 +115,14 @@ export const AuthProvider = ({ children }) => {
     setUser(null);
   };
 
+  const hasAccess = (appId) => {
+    if (!user) return false;
+    if (user.profile === 'ADMIN') return true;
+    return user.roles.some(r => r.toUpperCase() === appId.toUpperCase());
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, hasAccess }}>
       {children}
     </AuthContext.Provider>
   );

@@ -28,6 +28,7 @@
   },
   "private": true,
   "devDependencies": {
+    "reactotron-react-native": "^5.1.18",
     "sharp": "^0.34.5"
   }
 }

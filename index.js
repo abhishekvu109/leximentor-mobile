@@ -1,5 +1,10 @@
 import { registerRootComponent } from 'expo';
 
+// Reactotron must be imported before App (dev only)
+if (__DEV__) {
+  require('./ReactotronConfig');
+}
+
 import App from './App';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

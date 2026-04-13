@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow HTTP cleartext traffic to your backend server -->
+    <!-- Allow cleartext to backend server -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">192.168.1.90</domain>
     </domain-config>
-    <!-- Allow cleartext for any private/local network IPs (useful during dev) -->
+    <!-- Allow cleartext to Metro bundler (emulator uses 10.0.2.2 to reach host localhost) -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+    <!-- Allow cleartext to localhost (for adb reverse port forwarding) -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+    <!-- Allow cleartext for any private/local network range -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">10.0.0.0</domain>
         <domain includeSubdomains="true">172.16.0.0</domain>

@@ -80,7 +80,12 @@ const fetchWithAuth = async (url, options = {}) => {
     ...options.headers,
   };
 
+  const method = options.method || 'GET';
+  console.log(`[API] ${method} ${url}`, options.body ? JSON.parse(options.body) : '');
+
   let res = await fetch(url, { ...options, headers });
+
+  console.log(`[API] ${method} ${url} → ${res.status}`);
 
   if (res.status === 401) {
     const newToken = await refreshAuthToken();
