@@ -180,11 +180,11 @@ export const AddFoodSheet = ({ visible, onClose, mealType, editingEntry, selecte
         <SafeAreaView style={s.safeArea}>
           {/* Header */}
           <View style={s.header}>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Ionicons name="close" size={24} color={colors.text} />
+            <TouchableOpacity onPress={onClose} style={s.closeBtn} activeOpacity={0.7} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <Ionicons name="close" size={20} color={colors.text} />
             </TouchableOpacity>
             <Text style={s.headerTitle}>{editingEntry ? 'Edit Food Entry' : 'Log Food'}</Text>
-            <View style={{ width: 24 }} />
+            <View style={{ width: 36 }} />
           </View>
 
           <KeyboardAvoidingView
@@ -367,11 +367,16 @@ const s = StyleSheet.create({
 
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 20, paddingVertical: 14,
+    paddingHorizontal: 16, paddingVertical: 12,
     backgroundColor: colors.white,
     borderBottomWidth: 1, borderBottomColor: colors.gray100,
   },
   headerTitle: { fontSize: 17, fontWeight: '800', color: colors.text },
+  closeBtn: {
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: colors.gray100,
+    alignItems: 'center', justifyContent: 'center',
+  },
 
   scrollContent: { padding: 16, paddingBottom: 40 },
 

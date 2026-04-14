@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  RefreshControl, Alert, ActivityIndicator, Dimensions,
+  RefreshControl, Alert, ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BarChart, PieChart } from 'react-native-chart-kit';
 import { useAuth } from '../../context/AuthContext';
 import { postData } from '../../services/dataService';
 import { API_ANALYTICS, API_HOUSEHOLDS } from '../../constants/api';
@@ -18,9 +17,6 @@ import { SelectSheet } from '../../components/common/SelectSheet';
 import { colors } from '../../theme/colors';
 import { formatCurrency, getCurrentMonthDates } from '../../utils/formatters';
 
-const { width } = Dimensions.get('window');
-const CHART_WIDTH = width - 64;
-
 const ANALYTICS_TYPE_OPTIONS = [
   { label: 'Core Analytics', value: 'core' },
   { label: 'Behavior Analytics', value: 'behavior' },
@@ -32,6 +28,21 @@ const PIE_COLORS = [
   colors.chart1, colors.chart2, colors.chart3,
   colors.chart4, colors.chart5, colors.chart6,
 ];
+
+// Safely convert any value to a renderable string — prevents "Objects are not valid as React child" crashes
+const safeStr = (v) => {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (typeof v === 'object') {
+    // Try common label-like fields first
+    const label = v.label || v.name || v.title || v.message || v.description || v.text || v.value;
+    if (typeof label === 'string') return label;
+    if (typeof label === 'number') return String(label);
+    return JSON.stringify(v);
+  }
+  return String(v);
+};
 
 export const AnalyticsScreen = () => {
   const { user } = useAuth();
@@ -71,7 +82,10 @@ export const AnalyticsScreen = () => {
         to: dateRange.to,
         analyticsTypes: ['CATEGORY', 'TIME_SERIES', 'BUDGET', 'FORECAST', 'ANOMALY', 'MEMBER'],
       });
-      setAnalyticsData(res?.data || null);
+      // API may nest as res.data.data or res.data — mirror the web UI pattern
+      const payload = res?.data?.data ?? res?.data ?? res;
+      console.log('[Analytics] raw payload keys:', payload ? Object.keys(payload) : null);
+      setAnalyticsData(payload || null);
     } catch (err) {
       Alert.alert('Analytics Error', err.message);
     } finally {
@@ -84,19 +98,75 @@ export const AnalyticsScreen = () => {
   // ---- Core analytics rendering ----
   const renderCore = (data) => {
     const summary = data?.summary;
-    const categories = data?.categories || [];
-    const budgets = data?.budgets || [];
-    const metrics = data?.metrics || [];
-    const insights = data?.insights || [];
-    const anomalies = data?.anomalies || [];
 
-    const pieData = categories.slice(0, 6).map((cat, i) => ({
-      name: cat.label?.slice(0, 10) || 'Other',
-      amount: cat.total || 0,
-      color: PIE_COLORS[i % PIE_COLORS.length],
-      legendFontColor: colors.textSecondary,
-      legendFontSize: 12,
-    }));
+    // categories: can be {name: amount}, {name: {total, percentage, ...}}, or an array
+    const categoriesRaw = data?.categories;
+    let categories = [];
+    if (Array.isArray(categoriesRaw)) {
+      categories = categoriesRaw.map(c => ({
+        label: safeStr(c.label || c.name || c.category || ''),
+        total: Number(c.total || c.amount || c.value || 0),
+        percentage: Number(c.percentage || 0),
+      }));
+    } else if (categoriesRaw && typeof categoriesRaw === 'object') {
+      const entries = Object.entries(categoriesRaw);
+      // values can be numbers OR objects with {total, percentage, ...}
+      const extractAmount = (v) => {
+        if (typeof v === 'number') return v;
+        if (v && typeof v === 'object') return Number(v.total || v.amount || v.value || 0);
+        return Number(v) || 0;
+      };
+      const extractPct = (v) => {
+        if (v && typeof v === 'object') return Number(v.percentage || 0);
+        return 0;
+      };
+      const totalAmt = entries.reduce((s, [, v]) => s + extractAmount(v), 0);
+      categories = entries
+        .map(([label, v]) => ({
+          label,
+          total: extractAmount(v),
+          percentage: extractPct(v) || (totalAmt > 0 ? (extractAmount(v) / totalAmt) * 100 : 0),
+        }))
+        .sort((a, b) => b.total - a.total);
+    }
+
+    // members can be an array [{key, percentage}] or an object — normalise to array
+    const membersRaw = data?.members;
+    let memberStats = [];
+    if (Array.isArray(membersRaw)) {
+      memberStats = membersRaw;
+    } else if (membersRaw && typeof membersRaw === 'object') {
+      memberStats = Object.entries(membersRaw).map(([key, val]) => ({
+        key,
+        percentage: typeof val === 'number' ? val : val?.percentage ?? 0,
+      }));
+    }
+
+    const toArr = (v) => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
+    const budgets = toArr(data?.budgets);
+    const insights = toArr(data?.insights);
+    // anomalies: array of {date, total, zscore, ...} objects
+    const anomalies = toArr(data?.anomalies);
+
+    // metrics: object like {CATEGORY_TOTAL: {Others:7816,...}, MEMBER_TOTAL: {...}, DAILY_TOTALS: {...}}
+    // Convert to [{label, entries: [{key, amount}]}] for proper rendering
+    const metricsRaw = data?.metrics;
+    const metrics = (() => {
+      if (!metricsRaw || typeof metricsRaw !== 'object' || Array.isArray(metricsRaw)) return [];
+      return Object.entries(metricsRaw).map(([label, val]) => {
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          const entries = Object.entries(val)
+            .map(([k, v]) => ({ key: k, amount: Number(v) || 0 }))
+            .sort((a, b) => b.amount - a.amount)
+            .slice(0, 5);
+          return { label, entries, isMap: true };
+        }
+        return { label, value: safeStr(val), isMap: false };
+      });
+    })();
+
+    const validCategories = categories.filter(c => (c.total || 0) > 0);
+    const maxCatTotal = validCategories.reduce((m, c) => Math.max(m, c.total || 0), 0);
 
     return (
       <>
@@ -109,44 +179,47 @@ export const AnalyticsScreen = () => {
                 <Text style={styles.metricLabel}>Total Spent</Text>
               </View>
               <View style={styles.metricBox}>
-                <Text style={styles.metricValue}>{summary.transactions || 0}</Text>
+                <Text style={styles.metricValue}>{Number(summary.transactions) || 0}</Text>
                 <Text style={styles.metricLabel}>Transactions</Text>
               </View>
               <View style={styles.metricBox}>
-                <Text style={styles.metricValue}>{formatCurrency(summary.averagePerDay || 0)}</Text>
+                <Text style={styles.metricValue}>{formatCurrency(Number(summary.averagePerDay) || 0)}</Text>
                 <Text style={styles.metricLabel}>Avg/Day</Text>
               </View>
               <View style={styles.metricBox}>
-                <Text style={styles.metricValue}>{summary.days || 0}</Text>
+                <Text style={styles.metricValue}>{Number(summary.days) || 0}</Text>
                 <Text style={styles.metricLabel}>Days</Text>
               </View>
             </View>
           </Card>
         )}
 
-        {/* Category Breakdown */}
-        {pieData.length > 0 && (
+        {/* Category Breakdown — custom bars (no external chart lib) */}
+        {validCategories.length > 0 && (
           <Card title="Spending by Category">
-            <PieChart
-              data={pieData}
-              width={CHART_WIDTH}
-              height={180}
-              chartConfig={{
-                color: () => colors.primary,
-              }}
-              accessor="amount"
-              backgroundColor="transparent"
-              paddingLeft="10"
-              absolute={false}
-            />
-            {categories.map((cat, i) => (
-              <View key={i} style={styles.catRow}>
-                <View style={[styles.catDot, { backgroundColor: PIE_COLORS[i % PIE_COLORS.length] }]} />
-                <Text style={styles.catName}>{cat.label}</Text>
-                <Text style={styles.catAmount}>{formatCurrency(cat.total)}</Text>
-                <Text style={styles.catPct}>{cat.percentage?.toFixed(1)}%</Text>
-              </View>
-            ))}
+            {validCategories.map((cat, i) => {
+              const barPct = maxCatTotal > 0 ? ((cat.total || 0) / maxCatTotal) : 0;
+              return (
+                <View key={i} style={styles.catRow}>
+                  <View style={[styles.catDot, { backgroundColor: PIE_COLORS[i % PIE_COLORS.length] }]} />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.catTopRow}>
+                      <Text style={styles.catName}>{cat.label}</Text>
+                      <View style={styles.catRight}>
+                        <Text style={styles.catAmount}>{formatCurrency(cat.total)}</Text>
+                        <Text style={styles.catPct}>{cat.percentage?.toFixed(1)}%</Text>
+                      </View>
+                    </View>
+                    <View style={styles.catBarTrack}>
+                      <View style={[styles.catBarFill, {
+                        width: `${Math.round(barPct * 100)}%`,
+                        backgroundColor: PIE_COLORS[i % PIE_COLORS.length],
+                      }]} />
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
           </Card>
         )}
 
@@ -159,9 +232,9 @@ export const AnalyticsScreen = () => {
               return (
                 <View key={i} style={styles.budgetRow}>
                   <View style={styles.budgetInfo}>
-                    <Text style={styles.budgetName}>{b.category}</Text>
+                    <Text style={styles.budgetName}>{safeStr(b.category || b.name || b.label || '')}</Text>
                     <Text style={styles.budgetSub}>
-                      {formatCurrency(b.spent)} / {formatCurrency(b.limit)}
+                      {formatCurrency(Number(b.spent) || 0)} / {formatCurrency(Number(b.limit) || 0)}
                     </Text>
                   </View>
                   <View style={styles.progressBar}>
@@ -181,9 +254,20 @@ export const AnalyticsScreen = () => {
         {metrics.length > 0 && (
           <Card title="Key Metrics">
             {metrics.map((m, i) => (
-              <View key={i} style={styles.metricRow}>
-                <Text style={styles.metricRowLabel}>{m.label}</Text>
-                <Text style={styles.metricRowValue}>{m.value}</Text>
+              <View key={i} style={styles.metricGroup}>
+                <Text style={styles.metricGroupLabel}>
+                  {m.label.replace(/_/g, ' ')}
+                </Text>
+                {m.isMap ? (
+                  m.entries.map((e, j) => (
+                    <View key={j} style={styles.metricRow}>
+                      <Text style={styles.metricRowLabel}>{e.key}</Text>
+                      <Text style={styles.metricRowValue}>{formatCurrency(e.amount)}</Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={styles.metricRowValue}>{m.value}</Text>
+                )}
               </View>
             ))}
           </Card>
@@ -195,7 +279,7 @@ export const AnalyticsScreen = () => {
             {insights.map((ins, i) => (
               <View key={i} style={styles.insightRow}>
                 <Ionicons name="bulb-outline" size={16} color={colors.warning} />
-                <Text style={styles.insightText}>{ins.message || ins.text || JSON.stringify(ins)}</Text>
+                <Text style={styles.insightText}>{safeStr(ins.message || ins.text || ins.description || ins)}</Text>
               </View>
             ))}
           </Card>
@@ -204,12 +288,53 @@ export const AnalyticsScreen = () => {
         {/* Anomalies */}
         {anomalies.length > 0 && (
           <Card title="Anomalies Detected">
-            {anomalies.map((a, i) => (
-              <View key={i} style={styles.anomalyRow}>
-                <Ionicons name="warning-outline" size={16} color={colors.danger} />
-                <Text style={styles.anomalyText}>{a.description || a.message || JSON.stringify(a)}</Text>
-              </View>
-            ))}
+            {anomalies.map((a, i) => {
+              let msg;
+              if (typeof a === 'string') {
+                msg = a;
+              } else if (a && typeof a === 'object') {
+                if (a.description || a.message || a.text) {
+                  msg = safeStr(a.description || a.message || a.text);
+                } else if (a.date && a.total !== undefined) {
+                  msg = `${a.date}  ·  ${formatCurrency(Number(a.total) || 0)}  ·  z-score: ${Number(a.zscore || 0).toFixed(2)}`;
+                } else {
+                  msg = Object.entries(a).map(([k, v]) => `${k}: ${safeStr(v)}`).join('  ·  ');
+                }
+              } else {
+                msg = safeStr(a);
+              }
+              return (
+                <View key={i} style={styles.anomalyRow}>
+                  <Ionicons name="warning-outline" size={16} color={colors.danger} />
+                  <Text style={styles.anomalyText}>{msg}</Text>
+                </View>
+              );
+            })}
+          </Card>
+        )}
+
+        {/* Member share */}
+        {memberStats.length > 0 && (
+          <Card title="Member Spending Share">
+            {memberStats.map((m, i) => {
+              const pct = Number(m.percentage ?? m.share ?? 0);
+              return (
+                <View key={i} style={styles.metricRow}>
+                  <View style={styles.memberShareLeft}>
+                    <View style={styles.memberShareDot}>
+                      <Text style={styles.memberShareInit}>{(m.key || m.username || '?')[0].toUpperCase()}</Text>
+                    </View>
+                    <Text style={styles.metricRowLabel}>{m.key || m.username}</Text>
+                  </View>
+                  <View style={styles.memberShareRight}>
+                    <View style={styles.memberShareBar}>
+                      <View style={[styles.memberShareFill, { width: `${Math.min(pct, 100)}%` }]} />
+                    </View>
+                    <Text style={styles.memberSharePct}>{pct.toFixed(0)}%</Text>
+                  </View>
+                </View>
+              );
+            })}
           </Card>
         )}
       </>
@@ -217,73 +342,122 @@ export const AnalyticsScreen = () => {
   };
 
   const renderBehavior = (data) => {
-    const b = data?.behavior;
-    if (!b) return <EmptyState title="No behavior data" />;
+    // API may return { behavior: {...} } or the behavior object directly
+    const b = (data?.behavior && typeof data.behavior === 'object') ? data.behavior : data;
+    if (!b || Object.keys(b).length === 0) return <EmptyState icon="trending-up-outline" title="No behavior data" message="Run analytics to see behavior insights" />;
+
+    const leakage = Array.isArray(b.leakageCategories) ? b.leakageCategories : [];
+    const recurring = b.recurringVsOneTime;
+    const savingsRate = b.savingsRate;
+
     return (
       <>
-        {b.savingsRate !== undefined && (
+        {savingsRate !== undefined && savingsRate !== null && (
           <Card title="Savings Rate">
-            <Text style={styles.bigNumber}>{(b.savingsRate * 100).toFixed(1)}%</Text>
+            <Text style={styles.bigNumber}>{(Number(savingsRate) * 100).toFixed(1)}%</Text>
           </Card>
         )}
-        {b.recurringVsOneTime && (
+
+        {recurring && typeof recurring === 'object' && (
           <Card title="Recurring vs One-Time">
             <View style={styles.grid2}>
               <View style={styles.metricBox}>
-                <Text style={styles.metricValue}>{formatCurrency(b.recurringVsOneTime.recurring || 0)}</Text>
+                <Text style={styles.metricValue}>{formatCurrency(Number(recurring.recurring) || 0)}</Text>
                 <Text style={styles.metricLabel}>Recurring</Text>
               </View>
               <View style={styles.metricBox}>
-                <Text style={styles.metricValue}>{formatCurrency(b.recurringVsOneTime.oneTime || 0)}</Text>
+                <Text style={styles.metricValue}>{formatCurrency(Number(recurring.oneTime) || 0)}</Text>
                 <Text style={styles.metricLabel}>One-Time</Text>
               </View>
             </View>
           </Card>
         )}
-        {(b.leakageCategories || []).length > 0 && (
+
+        {leakage.length > 0 && (
           <Card title="Spending Leakage">
-            {b.leakageCategories.map((lc, i) => (
-              <View key={i} style={styles.metricRow}>
-                <Text style={styles.metricRowLabel}>{lc.category}</Text>
-                <Text style={[styles.metricRowValue, { color: colors.danger }]}>{formatCurrency(lc.amount)}</Text>
+            {leakage.map((lc, i) => (
+              <View key={i} style={styles.leakageRow}>
+                <View style={styles.leakageInfo}>
+                  <Text style={styles.metricRowLabel}>{safeStr(lc.category || lc.name || lc.label || '')}</Text>
+                  {(lc.avgPerTransaction || lc.avg) && (
+                    <Text style={styles.leakageSub}>Avg: {formatCurrency(Number(lc.avgPerTransaction || lc.avg) || 0)}</Text>
+                  )}
+                </View>
+                <Text style={[styles.metricRowValue, { color: colors.danger }]}>
+                  {formatCurrency(Number(lc.amount || lc.total || 0))}
+                </Text>
               </View>
             ))}
           </Card>
+        )}
+
+        {/* Fallback: render all top-level keys we don't explicitly handle */}
+        {leakage.length === 0 && !recurring && savingsRate === undefined && (
+          <EmptyState icon="trending-up-outline" title="No behavior data available" />
         )}
       </>
     );
   };
 
   const renderDiagnostic = (data) => {
-    const d = data?.diagnostic;
-    if (!d) return <EmptyState title="No diagnostic data" />;
+    // API may return { diagnostic: {...} } or the diagnostic object directly
+    const d = (data?.diagnostic && typeof data.diagnostic === 'object') ? data.diagnostic : data;
+    if (!d || Object.keys(d).length === 0) return <EmptyState icon="pulse-outline" title="No diagnostic data" message="Run analytics to see diagnostics" />;
+
+    const cashVsCard = Array.isArray(d.cashVsCard) ? d.cashVsCard
+      : (d.cashVsCard && typeof d.cashVsCard === 'object') ? Object.entries(d.cashVsCard).map(([mode, percentage]) => ({ mode, percentage }))
+      : [];
+
+    // peakSpendDay can be a string or an object {date, total}
+    const peakDay = typeof d.peakSpendDay === 'string' ? d.peakSpendDay
+      : (d.peakSpendDay?.date || null);
+    const peakAmount = typeof d.peakSpendDay === 'object' ? Number(d.peakSpendDay?.total) || 0 : Number(d.peakSpendAmount) || 0;
+
+    const missingRate = Number(d.missingCategoryRate) || 0;
+    const txDensity = safeStr(d.transactionDensity || d.density || '-');
+
     return (
       <>
         <Card title="Data Quality">
           <View style={styles.grid2}>
             <View style={styles.metricBox}>
-              <Text style={styles.metricValue}>{(d.missingCategoryRate * 100 || 0).toFixed(1)}%</Text>
+              <Text style={styles.metricValue}>{(missingRate * 100).toFixed(1)}%</Text>
               <Text style={styles.metricLabel}>Missing Categories</Text>
             </View>
             <View style={styles.metricBox}>
-              <Text style={styles.metricValue}>{d.transactionDensity || '-'}</Text>
+              <Text style={styles.metricValue}>{txDensity}</Text>
               <Text style={styles.metricLabel}>Tx Density</Text>
             </View>
           </View>
         </Card>
-        {d.peakSpendDay && (
-          <Card title="Peak Spend Day">
-            <Text style={styles.bigNumber}>{d.peakSpendDay}</Text>
+
+        {peakDay && (
+          <Card title="Peak Spending Day">
+            <Text style={styles.bigNumber}>{peakDay}</Text>
+            {peakAmount > 0 && (
+              <Text style={[styles.planSub, { color: colors.danger, fontWeight: '700' }]}>
+                {formatCurrency(peakAmount)}
+              </Text>
+            )}
           </Card>
         )}
-        {(d.cashVsCard || []).length > 0 && (
+
+        {cashVsCard.length > 0 && (
           <Card title="Payment Methods">
-            {d.cashVsCard.map((p, i) => (
-              <View key={i} style={styles.metricRow}>
-                <Text style={styles.metricRowLabel}>{p.mode}</Text>
-                <Text style={styles.metricRowValue}>{p.percentage?.toFixed(1)}%</Text>
-              </View>
-            ))}
+            {cashVsCard.map((p, i) => {
+              const pct = Number(p.percentage) || 0;
+              return (
+                <View key={i} style={styles.metricRow}>
+                  <Text style={styles.metricRowLabel}>{safeStr(p.mode || p.method || p.type || '')}</Text>
+                  <View style={styles.memberShareRight}>
+                    <View style={styles.memberShareBar}>
+                      <View style={[styles.memberShareFill, { width: `${Math.min(pct, 100)}%` }]} />
+                    </View>
+                    <Text style={styles.memberSharePct}>{pct.toFixed(0)}%</Text>
+                  </View>
+                </View>
+              );
+            })}
           </Card>
         )}
       </>
@@ -291,29 +465,63 @@ export const AnalyticsScreen = () => {
   };
 
   const renderPlanning = (data) => {
-    const p = data?.planning;
-    if (!p) return <EmptyState title="No planning data" />;
+    // API may return { planning: {...} } or the planning object directly
+    const p = (data?.planning && typeof data.planning === 'object') ? data.planning : data;
+    if (!p || Object.keys(p).length === 0) return <EmptyState icon="calendar-outline" title="No planning data" message="Run analytics to see projections" />;
+
+    const runway = p.runwayForecast;
+    const projection = p.monthEndProjection;
+    const whatIf = Array.isArray(p.whatIfScenarios) ? p.whatIfScenarios : [];
+    const goalTracking = Array.isArray(p.goalTracking) ? p.goalTracking : [];
+
     return (
       <>
-        {p.runwayForecast && (
-          <Card title="Cash Runway">
-            <Text style={styles.bigNumber}>{p.runwayForecast.days || '?'} days</Text>
-            <Text style={styles.planSub}>{p.runwayForecast.description || ''}</Text>
-          </Card>
-        )}
-        {p.monthEndProjection && (
+        {projection && typeof projection === 'object' && (
           <Card title="Month-End Projection">
-            <Text style={styles.bigNumber}>{formatCurrency(p.monthEndProjection.projected || 0)}</Text>
+            <Text style={styles.bigNumber}>{formatCurrency(Number(projection.projected || projection.total || projection.amount) || 0)}</Text>
+            {projection.range !== undefined && (
+              <Text style={styles.planSub}>Range: ±{formatCurrency(Number(projection.range) || 0)}</Text>
+            )}
+            {(projection.method || projection.daysOfData) && (
+              <Text style={styles.planSub}>
+                Based on {projection.daysOfData || '?'} days · {safeStr(projection.method || '')}
+              </Text>
+            )}
           </Card>
         )}
-        {(p.whatIfScenarios || []).length > 0 && (
+
+        {runway && typeof runway === 'object' && (
+          <Card title="Cash Runway">
+            <Text style={styles.bigNumber}>{runway.days || '?'} days</Text>
+            {runway.description ? <Text style={styles.planSub}>{safeStr(runway.description)}</Text> : null}
+          </Card>
+        )}
+
+        {whatIf.length > 0 && (
           <Card title="What-If Scenarios">
-            {p.whatIfScenarios.map((s, i) => (
-              <View key={i} style={styles.metricRow}>
-                <Text style={styles.metricRowLabel}>{s.label}</Text>
-                <Text style={styles.metricRowValue}>{formatCurrency(s.result || 0)}</Text>
-              </View>
-            ))}
+            {whatIf.map((s, i) => {
+              const saving = Number(s.result || s.saving || s.savings || s.amount || 0);
+              return (
+                <View key={i} style={styles.whatIfRow}>
+                  <Text style={styles.whatIfLabel}>{safeStr(s.label || s.scenario || s.name || '')}</Text>
+                  <Text style={styles.whatIfSave}>{formatCurrency(saving)} Save</Text>
+                </View>
+              );
+            })}
+          </Card>
+        )}
+
+        {goalTracking.length > 0 && (
+          <Card title="Goal Tracking">
+            {goalTracking.map((g, i) => {
+              const pct = Number(g.percentage || g.progress || 0);
+              return (
+                <View key={i} style={styles.metricRow}>
+                  <Text style={styles.metricRowLabel}>{safeStr(g.goal || g.label || g.name || '')}</Text>
+                  <Text style={styles.metricRowValue}>{pct.toFixed(0)}%</Text>
+                </View>
+              );
+            })}
           </Card>
         )}
       </>
@@ -420,13 +628,17 @@ const styles = StyleSheet.create({
   metricLabel: { fontSize: 11, color: colors.textSecondary, marginTop: 4, textAlign: 'center' },
 
   catRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10,
     paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.gray100,
   },
-  catDot: { width: 10, height: 10, borderRadius: 5 },
-  catName: { flex: 1, fontSize: 13, color: colors.text },
+  catDot: { width: 10, height: 10, borderRadius: 5, marginTop: 4 },
+  catTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 },
+  catName: { fontSize: 13, color: colors.text, flex: 1 },
+  catRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   catAmount: { fontSize: 13, fontWeight: '600', color: colors.text },
-  catPct: { fontSize: 12, color: colors.textSecondary, width: 40, textAlign: 'right' },
+  catPct: { fontSize: 12, color: colors.textSecondary, minWidth: 36, textAlign: 'right' },
+  catBarTrack: { height: 5, backgroundColor: colors.gray100, borderRadius: 3, overflow: 'hidden' },
+  catBarFill: { height: '100%', borderRadius: 3 },
 
   budgetRow: { marginBottom: 14 },
   budgetInfo: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
@@ -437,12 +649,19 @@ const styles = StyleSheet.create({
   },
   progressFill: { height: '100%', borderRadius: 4 },
 
+  metricGroup: {
+    marginBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.gray100, paddingBottom: 8,
+  },
+  metricGroupLabel: {
+    fontSize: 11, fontWeight: '800', color: colors.primary,
+    textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 6,
+  },
   metricRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.gray100,
+    paddingVertical: 5,
   },
   metricRowLabel: { fontSize: 13, color: colors.textSecondary },
-  metricRowValue: { fontSize: 14, fontWeight: '700', color: colors.text },
+  metricRowValue: { fontSize: 13, fontWeight: '700', color: colors.text },
 
   insightRow: {
     flexDirection: 'row', gap: 8, alignItems: 'flex-start',
@@ -458,4 +677,29 @@ const styles = StyleSheet.create({
 
   bigNumber: { fontSize: 32, fontWeight: '900', color: colors.primary, textAlign: 'center', paddingVertical: 8 },
   planSub: { fontSize: 13, color: colors.textSecondary, textAlign: 'center' },
+
+  memberShareLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
+  memberShareDot: {
+    width: 28, height: 28, borderRadius: 8, backgroundColor: colors.primaryLight,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  memberShareInit: { fontSize: 12, fontWeight: '800', color: colors.primary },
+  memberShareRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  memberShareBar: { width: 80, height: 6, backgroundColor: colors.gray100, borderRadius: 3, overflow: 'hidden' },
+  memberShareFill: { height: '100%', backgroundColor: colors.primary, borderRadius: 3 },
+  memberSharePct: { fontSize: 13, fontWeight: '700', color: colors.primary, width: 36, textAlign: 'right' },
+
+  leakageRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.gray100,
+  },
+  leakageInfo: { flex: 1, marginRight: 8 },
+  leakageSub: { fontSize: 11, color: colors.textSecondary, marginTop: 2 },
+
+  whatIfRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.gray100,
+  },
+  whatIfLabel: { flex: 1, fontSize: 13, color: colors.text, marginRight: 8 },
+  whatIfSave: { fontSize: 13, fontWeight: '700', color: colors.success },
 });

@@ -68,6 +68,82 @@ const EMPTY_BUDGET_FORM = () => ({
   year: currentYear(), month: currentMonth(),
 });
 
+// ─── Financial Footprint card list ───────────────────────────────────────────
+const MemberFootprintCards = ({ members, currency, formatCurrency: fmt }) => {
+  const maxSpend = members.reduce((mx, m) => Math.max(mx, m.totalSpent || 0), 0);
+  return members.map((m, idx) => {
+    const barPct = maxSpend > 0 ? (m.totalSpent || 0) / maxSpend : 0;
+    const topCats = (m.categoryBreakdown || []).slice(0, 3);
+    const catMax = topCats.reduce((mx, c) => Math.max(mx, c.amount || 0), 0);
+    return (
+      <View key={idx} style={fpStyles.card}>
+        <View style={fpStyles.header}>
+          <View style={fpStyles.avatar}>
+            <Text style={fpStyles.avatarText}>{(m.user || '?')[0].toUpperCase()}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={fpStyles.username} numberOfLines={1}>{m.user}</Text>
+            <Text style={fpStyles.txCount}>{m.transactionCount || 0} TRANSACTIONS</Text>
+          </View>
+          <Text style={fpStyles.share}>{(m.share || 0).toFixed(0)}% SHARE</Text>
+        </View>
+
+        <Text style={fpStyles.spentLabel}>TOTAL SPENT</Text>
+        <Text style={fpStyles.spentAmount}>{fmt(m.totalSpent || 0, currency)}</Text>
+        <View style={fpStyles.barTrack}>
+          <View style={[fpStyles.barFill, { width: `${Math.round(barPct * 100)}%` }]} />
+        </View>
+
+        {topCats.length > 0 && (
+          <>
+            <Text style={fpStyles.catLabel}>CATEGORY BREAKDOWN</Text>
+            {topCats.map((cat, ci) => {
+              const catPct = catMax > 0 ? (cat.amount || 0) / catMax : 0;
+              return (
+                <View key={ci} style={fpStyles.catRow}>
+                  <Text style={fpStyles.catName}>{cat.category}</Text>
+                  <Text style={fpStyles.catAmount}>{fmt(cat.amount || 0, currency)}</Text>
+                  <View style={fpStyles.catBarWrap}>
+                    <View style={[fpStyles.catBarFill, { width: `${Math.round(catPct * 100)}%` }]} />
+                  </View>
+                </View>
+              );
+            })}
+          </>
+        )}
+      </View>
+    );
+  });
+};
+
+const fpStyles = StyleSheet.create({
+  card: {
+    backgroundColor: colors.white, borderRadius: 16, padding: 14,
+    borderWidth: 1, borderColor: colors.gray100,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06, shadowRadius: 6, elevation: 2,
+  },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  avatar: {
+    width: 36, height: 36, borderRadius: 10,
+    backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center',
+  },
+  avatarText: { fontSize: 14, fontWeight: '800', color: colors.primary },
+  username: { fontSize: 13, fontWeight: '700', color: colors.text },
+  txCount: { fontSize: 9, color: colors.textSecondary, fontWeight: '600', letterSpacing: 0.5, marginTop: 1 },
+  share: { fontSize: 11, fontWeight: '800', color: colors.primary },
+  spentLabel: { fontSize: 9, color: colors.textSecondary, fontWeight: '600', letterSpacing: 0.6, marginBottom: 3 },
+  spentAmount: { fontSize: 18, fontWeight: '900', color: colors.text, marginBottom: 6 },
+  barTrack: { height: 5, backgroundColor: colors.gray100, borderRadius: 3, overflow: 'hidden', marginBottom: 12 },
+  barFill: { height: '100%', backgroundColor: colors.primary, borderRadius: 3 },
+  catLabel: { fontSize: 9, color: colors.textSecondary, fontWeight: '600', letterSpacing: 0.6, marginBottom: 6 },
+  catRow: { marginBottom: 7 },
+  catName: { fontSize: 11, color: colors.textSecondary, marginBottom: 2 },
+  catAmount: { fontSize: 12, fontWeight: '700', color: colors.text, marginBottom: 3 },
+  catBarWrap: { height: 3, backgroundColor: colors.gray100, borderRadius: 2, overflow: 'hidden' },
+  catBarFill: { height: '100%', backgroundColor: colors.primary, opacity: 0.6, borderRadius: 2 },
+});
+
 // ─── Component ───────────────────────────────────────────────────────────────
 export const HouseholdDetailScreen = ({ route }) => {
   const { user } = useAuth();
@@ -88,8 +164,8 @@ export const HouseholdDetailScreen = ({ route }) => {
   const [showExpenseSheet, setShowExpenseSheet] = useState(false);
   const [showExpenseFilter, setShowExpenseFilter] = useState(false);
   const { from, to } = getCurrentMonthDates();
-  const [expFilter, setExpFilter] = useState({ from, to, categoryRefId: '', type: '', paymentMode: '' });
-  const [activeExpFilter, setActiveExpFilter] = useState({ from, to, categoryRefId: '', type: '', paymentMode: '' });
+  const [expFilter, setExpFilter] = useState({ from, to, categoryRefId: '', type: '', paymentMode: '', owner: '' });
+  const [activeExpFilter, setActiveExpFilter] = useState({ from, to, categoryRefId: '', type: '', paymentMode: '', owner: '' });
 
   // ── Budget state ──
   const [budgetForm, setBudgetForm] = useState(EMPTY_BUDGET_FORM()); // call fn to get current date
@@ -111,6 +187,8 @@ export const HouseholdDetailScreen = ({ route }) => {
   const [memberForm, setMemberForm] = useState({ user: '', role: 'MEMBER' });
   const [showMemberSheet, setShowMemberSheet] = useState(false);
 
+  // ── Member spending — derived from expenses, no extra API call needed ──
+
   // ── Select-sheet visibility ──
   const [selectSheet, setSelectSheet] = useState(null); // which select sheet is open
   const [submitting, setSubmitting] = useState(false);
@@ -125,6 +203,7 @@ export const HouseholdDetailScreen = ({ route }) => {
         ...(filter.to && { expenseDateTo: filter.to }),
         ...(filter.categoryRefId && { categoryRefId: filter.categoryRefId }),
         ...(filter.type && { expenseType: filter.type }),
+        ...(filter.owner && { owner: filter.owner }),
       });
       setExpenses(res?.data || []);
     } catch (err) { console.warn('Load expenses:', err.message); }
@@ -250,7 +329,7 @@ export const HouseholdDetailScreen = ({ route }) => {
   };
 
   const resetExpenseFilter = () => {
-    const reset = { from, to, categoryRefId: '', type: '', paymentMode: '' };
+    const reset = { from, to, categoryRefId: '', type: '', paymentMode: '', owner: '' };
     setExpFilter(reset);
     setActiveExpFilter(reset);
     setShowExpenseFilter(false);
@@ -328,6 +407,30 @@ export const HouseholdDetailScreen = ({ route }) => {
     setShowBudgetFilter(false);
   };
 
+  // ─── Member spending — aggregated client-side from expenses ──────────────
+  const memberSpending = React.useMemo(() => {
+    if (!expenses.length) return [];
+    const byMember = {};
+    expenses.forEach(exp => {
+      const owner = exp.owner || 'Unknown';
+      if (!byMember[owner]) byMember[owner] = { user: owner, totalSpent: 0, transactionCount: 0, categories: {} };
+      byMember[owner].totalSpent += exp.amount || 0;
+      byMember[owner].transactionCount += 1;
+      const catName = categories.find(c => c.value === String(exp.categoryRefId))?.label || 'Others';
+      byMember[owner].categories[catName] = (byMember[owner].categories[catName] || 0) + (exp.amount || 0);
+    });
+    const total = Object.values(byMember).reduce((s, m) => s + m.totalSpent, 0);
+    return Object.values(byMember)
+      .map(m => ({
+        ...m,
+        share: total > 0 ? (m.totalSpent / total) * 100 : 0,
+        categoryBreakdown: Object.entries(m.categories)
+          .map(([category, amount]) => ({ category, amount }))
+          .sort((a, b) => b.amount - a.amount),
+      }))
+      .sort((a, b) => b.totalSpent - a.totalSpent);
+  }, [expenses, categories]);
+
   // ─── Member ───────────────────────────────────────────────────────────────
   const handleAddMember = async () => {
     if (!memberForm.user.trim()) { toast('Enter a username', 'warning'); return; }
@@ -350,7 +453,7 @@ export const HouseholdDetailScreen = ({ route }) => {
   const categoryName = (refId) =>
     categories.find(c => c.value === String(refId))?.label || 'Uncategorized';
 
-  const hasExpenseFilter = activeExpFilter.categoryRefId || activeExpFilter.type || activeExpFilter.paymentMode;
+  const hasExpenseFilter = activeExpFilter.categoryRefId || activeExpFilter.type || activeExpFilter.paymentMode || activeExpFilter.owner;
 
   const tabs = [
     { key: 'expenses', label: 'Expenses', icon: 'receipt-outline' },
@@ -361,6 +464,15 @@ export const HouseholdDetailScreen = ({ route }) => {
   // ─── Select sheet helper ──────────────────────────────────────────────────
   // Single generic SelectSheet driven by `selectSheet` state
   const selectSheetConfig = {
+    expOwner: {
+      title: 'Select Owner',
+      options: [
+        { label: 'All Members', value: '' },
+        ...(hh.members || []).map(m => ({ label: m.user, value: m.user })),
+      ],
+      value: expFilter.owner,
+      onSelect: v => setExpFilter(f => ({ ...f, owner: v })),
+    },
     expCategory: {
       title: 'Select Category', options: [{ label: 'All Categories', value: '' }, ...categories],
       value: expFilter.categoryRefId,
@@ -578,6 +690,36 @@ export const HouseholdDetailScreen = ({ route }) => {
           {/* ── MEMBERS TAB ── */}
           {activeTab === 'members' && (
             <>
+              {/* Financial Footprint */}
+              <View style={styles.footprintHeader}>
+                <Ionicons name="trending-up" size={16} color={colors.primary} />
+                <View>
+                  <Text style={styles.footprintTitle}>FINANCIAL FOOTPRINT</Text>
+                  <Text style={styles.footprintSub}>MEMBER-WISE SPENDING ANALYSIS</Text>
+                </View>
+              </View>
+
+              {memberSpending.length === 0 ? (
+                <View style={styles.footprintEmpty}>
+                  <Text style={styles.footprintEmptyText}>No spending data for this period</Text>
+                </View>
+              ) : (
+                <View style={styles.footprintCards}>
+                  <MemberFootprintCards
+                    members={memberSpending}
+                    currency={hh.currency}
+                    categories={categories}
+                    formatCurrency={formatCurrency}
+                  />
+                </View>
+              )}
+
+              {/* Divider */}
+              <View style={styles.membersDivider}>
+                <Ionicons name="people-outline" size={15} color={colors.textSecondary} />
+                <Text style={styles.membersDividerText}>Household Members</Text>
+              </View>
+
               <Button
                 title="Invite Member"
                 onPress={() => setShowMemberSheet(true)}
@@ -738,6 +880,11 @@ export const HouseholdDetailScreen = ({ route }) => {
           onPress={() => setSelectSheet('expPayment')}
           rightIcon={<Ionicons name="chevron-down" size={18} color={colors.textSecondary} />}
           placeholder="All modes" />
+        <Input label="Owner"
+          value={expFilter.owner || undefined}
+          onPress={() => setSelectSheet('expOwner')}
+          rightIcon={<Ionicons name="chevron-down" size={18} color={colors.textSecondary} />}
+          placeholder="All members" />
         <Button title="Apply Filter" onPress={applyExpenseFilter} style={{ marginTop: 8 }} />
         <Button title="Reset" onPress={resetExpenseFilter} variant="secondary" style={{ marginTop: 10 }} />
       </BottomSheet>
@@ -920,6 +1067,27 @@ const styles = StyleSheet.create({
   },
   catChipText: { fontSize: 12, color: colors.primary, fontWeight: '600' },
   actionRow: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+
+  // ── Financial Footprint ──────────────────────────────────────────────────
+  footprintHeader: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10,
+    marginBottom: 14,
+  },
+  footprintTitle: { fontSize: 15, fontWeight: '900', color: colors.text, letterSpacing: 0.3 },
+  footprintSub: { fontSize: 10, color: colors.textSecondary, fontWeight: '600', letterSpacing: 0.8, marginTop: 1 },
+  footprintEmpty: {
+    backgroundColor: colors.gray50, borderRadius: 12, padding: 16,
+    alignItems: 'center', marginBottom: 14,
+  },
+  footprintEmptyText: { fontSize: 13, color: colors.textSecondary },
+
+  footprintCards: { flexDirection: 'column', gap: 10, marginBottom: 14 },
+
+  membersDivider: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    marginBottom: 12, marginTop: 4,
+  },
+  membersDividerText: { fontSize: 14, fontWeight: '700', color: colors.text },
 
   // Member
   memberItem: {

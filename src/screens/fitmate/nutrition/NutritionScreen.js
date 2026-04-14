@@ -11,6 +11,7 @@ import { fetchData, deleteData } from '../../../services/dataService';
 import { API_FM_NUTRITION } from '../../../constants/api';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { AddFoodSheet } from './AddFoodSheet';
+import { BatchLogModal } from './BatchLogModal';
 import { NutritionGoalSheet } from './NutritionGoalSheet';
 import { colors } from '../../../theme/fitmateColors';
 import { toISODateString } from '../../../utils/formatters';
@@ -59,6 +60,7 @@ export const NutritionScreen = () => {
   const [addFoodMealType, setAddFoodMealType] = useState('BREAKFAST');
   const [editingEntry, setEditingEntry] = useState(null);
   const [showGoal, setShowGoal] = useState(false);
+  const [showBatchLog, setShowBatchLog] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -135,13 +137,32 @@ export const NutritionScreen = () => {
     );
   };
 
-  const MacroItem = ({ label, consumed, target, color }) => (
-    <View style={styles.macroItem}>
-      <Text style={[styles.macroLabel, { color }]}>{label}</Text>
-      <Text style={styles.macroValue}>{consumed ?? 0}g</Text>
-      <Text style={styles.macroTarget}>/ {target ?? '-'}g</Text>
-    </View>
-  );
+  const MacroItem = ({ label, consumed, target, color }) => {
+    const pct = target > 0 ? Math.min(100, Math.round(((consumed || 0) / target) * 100)) : 0;
+    return (
+      <View style={styles.macroItem}>
+        <Text style={[styles.macroLabel, { color }]}>{label}</Text>
+        <Text style={styles.macroValue}>{consumed ?? 0}g</Text>
+        <Text style={styles.macroTarget}>/ {target ?? '-'}g</Text>
+        {target > 0 && (
+          <>
+            <View style={styles.macroBarTrack}>
+              <View style={[styles.macroBarFill, { width: `${pct}%`, backgroundColor: color }]} />
+            </View>
+            <Text style={[styles.macroPct, { color }]}>{pct}%</Text>
+          </>
+        )}
+      </View>
+    );
+  };
+
+  const calorieTarget = summary?.caloriesTarget ?? goal?.dailyCaloriesTarget;
+  const calorieConsumed = summary?.consumedCalories ?? 0;
+  const caloriesPct = calorieTarget > 0 ? Math.round((calorieConsumed / calorieTarget) * 100) : null;
+  const statusBadge = caloriesPct === null ? null
+    : caloriesPct > 110 ? { label: 'Over Target', color: colors.danger, bg: colors.dangerLight }
+    : caloriesPct >= 90  ? { label: 'On Track',    color: colors.success, bg: colors.successLight }
+    :                       { label: 'Under Target', color: colors.warning, bg: colors.warningLight };
 
   if (loading) {
     return <View style={styles.center}><ActivityIndicator color={colors.primary} size="large" /></View>;
@@ -176,17 +197,30 @@ export const NutritionScreen = () => {
         <View style={styles.summaryCard}>
           <View style={styles.summaryHeader}>
             <Text style={styles.summaryTitle}>Daily Calories</Text>
-            <TouchableOpacity onPress={() => setShowGoal(true)} style={styles.goalBtn}>
-              <Ionicons name="settings-outline" size={16} color={colors.primary} />
-              <Text style={styles.goalBtnText}>Set Goal</Text>
-            </TouchableOpacity>
+            <View style={styles.summaryActions}>
+              <TouchableOpacity onPress={() => setShowBatchLog(true)} style={styles.batchBtn}>
+                <Ionicons name="list-outline" size={14} color={colors.secondary} />
+                <Text style={styles.batchBtnText}>Batch Log</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setShowGoal(true)} style={styles.goalBtn}>
+                <Ionicons name="settings-outline" size={16} color={colors.primary} />
+                <Text style={styles.goalBtnText}>Set Goal</Text>
+              </TouchableOpacity>
+            </View>
           </View>
           <View style={styles.calRow}>
-            <Text style={styles.calConsumed}>{summary?.consumedCalories ?? 0}</Text>
+            <Text style={styles.calConsumed}>{calorieConsumed}</Text>
             <Text style={styles.calSep}> / </Text>
-            <Text style={styles.calTarget}>{summary?.caloriesTarget ?? goal?.dailyCaloriesTarget ?? '-'} kcal</Text>
+            <Text style={styles.calTarget}>{calorieTarget ?? '-'} kcal</Text>
+            {statusBadge && (
+              <View style={[styles.statusBadge, { backgroundColor: statusBadge.bg }]}>
+                <Text style={[styles.statusBadgeText, { color: statusBadge.color }]}>
+                  {statusBadge.label}
+                </Text>
+              </View>
+            )}
           </View>
-          <CalorieBar consumed={summary?.consumedCalories} target={summary?.caloriesTarget ?? goal?.dailyCaloriesTarget} />
+          <CalorieBar consumed={calorieConsumed} target={calorieTarget} />
 
           <View style={styles.macrosRow}>
             <MacroItem label="Protein" consumed={summary?.consumedProtein} target={goal?.proteinTarget} color={colors.info} />
@@ -255,6 +289,12 @@ export const NutritionScreen = () => {
         selectedDate={selectedDate}
         onSaved={loadData}
       />
+      <BatchLogModal
+        visible={showBatchLog}
+        onClose={() => setShowBatchLog(false)}
+        selectedDate={selectedDate}
+        onSaved={loadData}
+      />
       <NutritionGoalSheet
         visible={showGoal}
         onClose={() => setShowGoal(false)}
@@ -285,13 +325,18 @@ const styles = StyleSheet.create({
   },
   summaryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   summaryTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
+  summaryActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  batchBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  batchBtnText: { fontSize: 12, color: colors.secondary, fontWeight: '600' },
   goalBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   goalBtnText: { fontSize: 12, color: colors.primary, fontWeight: '600' },
 
-  calRow: { flexDirection: 'row', alignItems: 'baseline', marginBottom: 10 },
+  calRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 6 },
   calConsumed: { fontSize: 28, fontWeight: '900', color: colors.primary },
   calSep: { fontSize: 18, color: colors.textSecondary },
   calTarget: { fontSize: 16, color: colors.textSecondary },
+  statusBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, marginLeft: 6 },
+  statusBadgeText: { fontSize: 11, fontWeight: '700' },
 
   calBarWrap: { marginBottom: 16 },
   calBarTrack: {
@@ -301,12 +346,18 @@ const styles = StyleSheet.create({
   calBarLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
   calBarLabel: { fontSize: 11, color: colors.textSecondary },
 
-  macrosRow: { flexDirection: 'row', alignItems: 'center' },
-  macroItem: { flex: 1, alignItems: 'center' },
+  macrosRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  macroItem: { flex: 1, alignItems: 'center', paddingVertical: 4 },
   macroLabel: { fontSize: 11, fontWeight: '700', marginBottom: 2 },
   macroValue: { fontSize: 16, fontWeight: '800', color: colors.text },
   macroTarget: { fontSize: 11, color: colors.textSecondary },
-  macroDivider: { width: 1, height: 36, backgroundColor: colors.gray200 },
+  macroBarTrack: {
+    width: '80%', height: 4, backgroundColor: colors.gray100,
+    borderRadius: 2, overflow: 'hidden', marginTop: 4,
+  },
+  macroBarFill: { height: '100%', borderRadius: 2 },
+  macroPct: { fontSize: 10, fontWeight: '700', marginTop: 2 },
+  macroDivider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.gray200, marginVertical: 4 },
 
   mealSection: {
     backgroundColor: colors.white, marginHorizontal: 16, marginBottom: 12,
